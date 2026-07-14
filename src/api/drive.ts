@@ -4,6 +4,7 @@ export const fetchStorageQuota = async (accessToken: string) => {
   const res = await fetch('https://www.googleapis.com/drive/v3/about?fields=storageQuota,user', {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
+  if (res.status === 401) throw new Error('UNAUTHORIZED');
   if (!res.ok) throw new Error('Failed to fetch quota');
   return res.json();
 };
@@ -13,6 +14,7 @@ export const fetchFiles = async (account: DriveAccount, folderId: string = 'root
   const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(query)}&fields=files(id,name,mimeType,size,modifiedTime,webViewLink,iconLink,parents)&orderBy=folder,name`, {
     headers: { Authorization: `Bearer ${account.accessToken}` },
   });
+  if (res.status === 401) throw new Error(`UNAUTHORIZED_SESSION:${account.email}`);
   if (!res.ok) throw new Error(`Failed to fetch files for ${account.email}`);
   const data = await res.json();
   return (data.files || []).map((f: any) => ({ ...f, accountId: account.email }));
@@ -31,6 +33,7 @@ export const createFolder = async (account: DriveAccount, name: string, parentId
       parents: [parentId],
     }),
   });
+  if (res.status === 401) throw new Error(`UNAUTHORIZED_SESSION:${account.email}`);
   if (!res.ok) throw new Error('Failed to create folder');
   return res.json();
 };
@@ -40,6 +43,7 @@ export const deleteFile = async (account: DriveAccount, fileId: string) => {
     method: 'DELETE',
     headers: { Authorization: `Bearer ${account.accessToken}` },
   });
+  if (res.status === 401) throw new Error(`UNAUTHORIZED_SESSION:${account.email}`);
   if (!res.ok) throw new Error('Failed to delete file');
 };
 
@@ -61,6 +65,7 @@ export const uploadFile = async (account: DriveAccount, file: File, parentId: st
     body: form,
   });
 
+  if (res.status === 401) throw new Error(`UNAUTHORIZED_SESSION:${account.email}`);
   if (!res.ok) throw new Error('Failed to upload file');
   return res.json();
 };

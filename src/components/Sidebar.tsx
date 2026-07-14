@@ -1,6 +1,7 @@
+import { useState, useEffect } from 'react';
 import { formatBytes } from '@/lib/utils';
 import { DriveAccount } from '@/types';
-import { HardDrive, Plus, Trash2, Cloud, User, AlertCircle } from 'lucide-react';
+import { HardDrive, Plus, Trash2, Cloud, User, AlertCircle, RefreshCw } from 'lucide-react';
 
 interface SidebarProps {
   accounts: DriveAccount[];
@@ -9,6 +10,16 @@ interface SidebarProps {
 }
 
 export default function Sidebar({ accounts, onAddAccount, onRemoveAccount }: SidebarProps) {
+  const [now, setNow] = useState(Date.now());
+
+  // Update current time every 15 seconds to recalculate remaining token lifespan
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setNow(Date.now());
+    }, 15000);
+    return () => clearInterval(timer);
+  }, []);
+
   const totalLimit = accounts.reduce((acc, a) => acc + (a.storageQuota.limit || 0), 0);
   const totalUsage = accounts.reduce((acc, a) => acc + (a.storageQuota.usage || 0), 0);
   const usagePercentage = totalLimit > 0 ? (totalUsage / totalLimit) * 100 : 0;
@@ -61,30 +72,59 @@ export default function Sidebar({ accounts, onAddAccount, onRemoveAccount }: Sid
               No accounts connected. Add an account to get started.
             </div>
           ) : (
-            accounts.map(account => (
-              <div key={account.email} className="flex items-center justify-between p-2 rounded-lg hover:bg-slate-100 group transition-colors">
-                <div className="flex items-center gap-2 overflow-hidden">
-                  {account.photoUrl ? (
-                    <img src={account.photoUrl} alt={account.name} className="w-6 h-6 rounded-full" />
-                  ) : (
-                    <div className="w-6 h-6 rounded-full bg-slate-200 flex items-center justify-center">
-                      <User className="w-4 h-4 text-slate-500" />
+            accounts.map(account => {
+              const connectedTime = account.connectedAt || now;
+              const elapsedMs = now - connectedTime;
+              const remainingMs = Math.max(0, (3600 * 1000) - elapsedMs);
+              const remainingMins = Math.ceil(remainingMs / (60 * 1000));
+              const isExpired = account.isExpired || remainingMins <= 0;
+
+              return (
+                <div key={account.email} className="flex items-center justify-between p-2.5 rounded-lg border border-slate-100 bg-white shadow-xs hover:shadow-xs hover:border-slate-200 group transition-all">
+                  <div className="flex items-center gap-2 overflow-hidden flex-1">
+                    {account.photoUrl ? (
+                      <img src={account.photoUrl} alt={account.name} className="w-8 h-8 rounded-full border border-slate-200" />
+                    ) : (
+                      <div className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center border border-slate-200">
+                        <User className="w-4 h-4 text-slate-500" />
+                      </div>
+                    )}
+                    <div className="flex flex-col truncate flex-1">
+                      <span className="text-sm font-semibold text-slate-800 truncate leading-snug">{account.name}</span>
+                      <span className="text-[10px] text-slate-400 truncate font-mono">{account.email}</span>
+                      
+                      {isExpired ? (
+                        <button 
+                          onClick={onAddAccount}
+                          className="text-[10px] text-rose-600 font-bold flex items-center gap-1 hover:underline text-left mt-1 bg-rose-50 px-1.5 py-0.5 rounded w-fit border border-rose-100"
+                          title="Klik untuk Hubungkan Ulang"
+                        >
+                          <AlertCircle className="w-3 h-3 text-rose-500 shrink-0" />
+                          Sesi Habis. Hubungkan Ulang
+                        </button>
+                      ) : (
+                        <div className="flex items-center gap-1.5 mt-1">
+                          <span className="relative flex h-1.5 w-1.5">
+                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                            <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500"></span>
+                          </span>
+                          <span className="text-[10px] text-emerald-600 font-semibold">
+                            Aktif ({remainingMins}m lagi)
+                          </span>
+                        </div>
+                      )}
                     </div>
-                  )}
-                  <div className="flex flex-col truncate">
-                    <span className="text-sm font-medium text-slate-700 truncate">{account.name}</span>
-                    <span className="text-[10px] text-slate-500 truncate">{account.email}</span>
                   </div>
+                  <button 
+                    onClick={() => onRemoveAccount(account.email)}
+                    className="text-slate-400 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity p-1 ml-1"
+                    title="Hapus akun"
+                  >
+                    <Trash2 className="w-4.5 h-4.5" />
+                  </button>
                 </div>
-                <button 
-                  onClick={() => onRemoveAccount(account.email)}
-                  className="text-slate-400 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity p-1"
-                  title="Remove account"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       </div>

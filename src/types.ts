@@ -8,6 +8,8 @@ export interface DriveAccount {
     limit: number;
     usage: number;
   };
+  isExpired?: boolean;
+  connectedAt?: number;
 }
 
 export interface DriveFile {

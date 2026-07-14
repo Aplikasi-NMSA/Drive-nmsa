@@ -10,9 +10,10 @@ import {
 
 interface FileExplorerProps {
   accounts: DriveAccount[];
+  onAccountExpired?: (email: string) => void;
 }
 
-export default function FileExplorer({ accounts }: FileExplorerProps) {
+export default function FileExplorer({ accounts, onAccountExpired }: FileExplorerProps) {
   const [currentFolder, setCurrentFolder] = useState<FolderNav>({ id: 'root', name: 'My Drive', accountId: 'all' });
   const [navHistory, setNavHistory] = useState<FolderNav[]>([{ id: 'root', name: 'My Drive', accountId: 'all' }]);
   
@@ -26,30 +27,51 @@ export default function FileExplorer({ accounts }: FileExplorerProps) {
   
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const [isSilentSyncing, setIsSilentSyncing] = useState(false);
+  const [lastUpdated, setLastUpdated] = useState<string>(() => new Date().toLocaleTimeString());
+
   useEffect(() => {
     if (accounts.length > 0 && !selectedAccountForAction) {
       setSelectedAccountForAction(accounts[0].email);
     }
   }, [accounts, selectedAccountForAction]);
 
-  const loadFiles = async () => {
+  const loadFiles = async (isSilent = false) => {
     if (accounts.length === 0) {
       setFiles([]);
       return;
     }
     
-    setLoading(true);
+    if (isSilent) {
+      setIsSilentSyncing(true);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     try {
       if (currentFolder.id === 'root') {
         // Fetch from all accounts
-        const allFilesPromises = accounts.map(account => fetchFiles(account, 'root'));
+        const allFilesPromises = accounts.map(async account => {
+          if (account.isExpired) return [];
+          try {
+            return await fetchFiles(account, 'root');
+          } catch (err: any) {
+            if (err.message && err.message.startsWith('UNAUTHORIZED_SESSION:')) {
+              const email = err.message.split(':')[1];
+              if (onAccountExpired) onAccountExpired(email);
+            }
+            throw err;
+          }
+        });
         const results = await Promise.allSettled(allFilesPromises);
         
         let allFiles: DriveFile[] = [];
+        let hasError = false;
         results.forEach(result => {
           if (result.status === 'fulfilled') {
             allFiles = [...allFiles, ...result.value];
+          } else {
+            hasError = true;
           }
         });
         // Sort folders first, then files
@@ -61,33 +83,78 @@ export default function FileExplorer({ accounts }: FileExplorerProps) {
           return a.name.localeCompare(b.name);
         });
         setFiles(allFiles);
+        setLastUpdated(new Date().toLocaleTimeString());
+
+        if (accounts.every(a => a.isExpired)) {
+          setError('Semua sesi Google Drive telah habis. Silakan hubungkan ulang akun di sidebar.');
+        } else if (hasError) {
+          setError('Sesi salah satu akun Anda telah habis. Silakan hubungkan ulang akun tersebut di sidebar.');
+        }
       } else {
         // Fetch from specific account
         const targetAccount = accounts.find(a => a.email === currentFolder.accountId);
         if (targetAccount) {
-          const accountFiles = await fetchFiles(targetAccount, currentFolder.id);
-          accountFiles.sort((a, b) => {
-            const aIsFolder = a.mimeType === 'application/vnd.google-apps.folder';
-            const bIsFolder = b.mimeType === 'application/vnd.google-apps.folder';
-            if (aIsFolder && !bIsFolder) return -1;
-            if (!aIsFolder && bIsFolder) return 1;
-            return a.name.localeCompare(b.name);
-          });
-          setFiles(accountFiles);
+          if (targetAccount.isExpired) {
+            setError(`Sesi akun ${targetAccount.email} telah habis. Silakan hubungkan ulang di sidebar.`);
+            setFiles([]);
+            return;
+          }
+          try {
+            const accountFiles = await fetchFiles(targetAccount, currentFolder.id);
+            accountFiles.sort((a, b) => {
+              const aIsFolder = a.mimeType === 'application/vnd.google-apps.folder';
+              const bIsFolder = b.mimeType === 'application/vnd.google-apps.folder';
+              if (aIsFolder && !bIsFolder) return -1;
+              if (!aIsFolder && bIsFolder) return 1;
+              return a.name.localeCompare(b.name);
+            });
+            setFiles(accountFiles);
+            setLastUpdated(new Date().toLocaleTimeString());
+          } catch (err: any) {
+            if (err.message && err.message.startsWith('UNAUTHORIZED_SESSION:')) {
+              const email = err.message.split(':')[1];
+              if (onAccountExpired) onAccountExpired(email);
+              setError(`Sesi akun ${email} telah habis. Silakan hubungkan ulang di sidebar.`);
+              setFiles([]);
+            } else {
+              throw err;
+            }
+          }
         } else {
           setError('Account for this folder is no longer connected.');
         }
       }
     } catch (err: any) {
-      setError(err.message || 'An error occurred while loading files.');
+      if (err.message && err.message.startsWith('UNAUTHORIZED_SESSION:')) {
+        const email = err.message.split(':')[1];
+        if (onAccountExpired) onAccountExpired(email);
+        setError(`Sesi akun ${email} telah habis. Silakan hubungkan ulang di sidebar.`);
+      } else {
+        setError(err.message || 'An error occurred while loading files.');
+      }
     } finally {
       setLoading(false);
+      setIsSilentSyncing(false);
     }
   };
 
   useEffect(() => {
     loadFiles();
   }, [currentFolder, accounts]);
+
+  // Periodic silent auto-sync every 30 seconds
+  useEffect(() => {
+    if (accounts.length === 0) return;
+
+    const interval = setInterval(() => {
+      // Only auto-sync if we aren't already actively loading or syncing
+      if (!loading && !isSilentSyncing) {
+        loadFiles(true);
+      }
+    }, 30000); // 30 seconds
+
+    return () => clearInterval(interval);
+  }, [accounts, currentFolder, loading, isSilentSyncing]);
 
   const navigateToFolder = (folder: DriveFile) => {
     const newNav = { id: folder.id, name: folder.name, accountId: folder.accountId };
@@ -128,7 +195,13 @@ export default function FileExplorer({ accounts }: FileExplorerProps) {
       setNewFolderName('');
       loadFiles();
     } catch (err: any) {
-      setError(err.message || 'Failed to create folder');
+      if (err.message && err.message.startsWith('UNAUTHORIZED_SESSION:')) {
+        const email = err.message.split(':')[1];
+        if (onAccountExpired) onAccountExpired(email);
+        setError(`Sesi akun ${email} telah habis. Silakan hubungkan ulang di sidebar.`);
+      } else {
+        setError(err.message || 'Failed to create folder');
+      }
       setLoading(false);
     }
   };
@@ -152,7 +225,13 @@ export default function FileExplorer({ accounts }: FileExplorerProps) {
       await uploadFile(targetAccount, file, currentFolder.id);
       loadFiles();
     } catch (err: any) {
-      setError(err.message || 'Failed to upload file');
+      if (err.message && err.message.startsWith('UNAUTHORIZED_SESSION:')) {
+        const email = err.message.split(':')[1];
+        if (onAccountExpired) onAccountExpired(email);
+        setError(`Sesi akun ${email} telah habis. Silakan hubungkan ulang di sidebar.`);
+      } else {
+        setError(err.message || 'Failed to upload file');
+      }
       setLoading(false);
     }
     
@@ -171,7 +250,13 @@ export default function FileExplorer({ accounts }: FileExplorerProps) {
         await deleteFile(targetAccount, file.id);
         loadFiles();
       } catch (err: any) {
-        setError(err.message || 'Failed to delete file');
+        if (err.message && err.message.startsWith('UNAUTHORIZED_SESSION:')) {
+          const email = err.message.split(':')[1];
+          if (onAccountExpired) onAccountExpired(email);
+          setError(`Sesi akun ${email} telah habis. Silakan hubungkan ulang di sidebar.`);
+        } else {
+          setError(err.message || 'Failed to delete file');
+        }
         setLoading(false);
       }
     }
@@ -223,8 +308,15 @@ export default function FileExplorer({ accounts }: FileExplorerProps) {
         </div>
         
         <div className="flex items-center gap-3 shrink-0">
+          <div className="hidden sm:flex items-center gap-1.5 text-xs text-slate-400 font-semibold select-none bg-slate-50 px-2.5 py-1 rounded-full border border-slate-100">
+            <span className={`h-1.5 w-1.5 rounded-full ${isSilentSyncing ? 'bg-blue-500 animate-pulse' : 'bg-emerald-500'}`} />
+            <span>
+              {isSilentSyncing ? 'Menyinkronkan...' : `Terakhir Sinkron: ${lastUpdated}`}
+            </span>
+          </div>
+
           <button 
-            onClick={loadFiles}
+            onClick={() => loadFiles(false)}
             className="p-2 text-slate-500 hover:bg-slate-100 rounded-full transition-colors"
             title="Refresh"
           >
