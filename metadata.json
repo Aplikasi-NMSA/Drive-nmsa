@@ -1,0 +1,6 @@
+{
+  "name": "MultiDrive Explorer",
+  "description": "A centralized file explorer to manage multiple Google Drive accounts with aggregated storage capacity.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
